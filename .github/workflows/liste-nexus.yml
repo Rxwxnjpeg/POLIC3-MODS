@@ -1,0 +1,38 @@
+# Refait la liste des mods Nexus (nexus.json) et la remplace dans la release « mods » si elle a changé.
+name: Liste Nexus
+
+on:
+  schedule:
+    - cron: "17 */3 * * *"   # toutes les 3 heures
+  workflow_dispatch:
+
+permissions:
+  contents: write            # remplacer nexus.json dans la release
+  actions: write             # garder la tâche active (GitHub la coupe après 60 jours sans activité)
+
+concurrency:
+  group: liste-nexus
+
+jobs:
+  liste:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Refaire et envoyer la liste
+        run: |
+          mkdir -p outils/en_ligne avant
+          gh release download mods --pattern nexus.json --dir avant
+          python3 outils/nexus.py
+          if cmp -s avant/nexus.json outils/en_ligne/nexus.json; then echo "Rien de nouveau"; exit 0; fi
+          # Une liste qui fond d'un coup = panne chez Nexus : l'ancienne reste en ligne
+          a=$(jq '.mods | length' avant/nexus.json); b=$(jq '.mods | length' outils/en_ligne/nexus.json)
+          echo "$a mods avant, $b maintenant"
+          if [ $((b * 10)) -lt $((a * 8)) ]; then echo "::error::Liste trop courte, rien envoyé"; exit 1; fi
+          gh release upload mods outils/en_ligne/nexus.json --clobber
+      - name: Garder la tâche active
+        if: always()
+        run: gh api -X PUT "repos/$GH_REPO/actions/workflows/liste-nexus.yml/enable"
